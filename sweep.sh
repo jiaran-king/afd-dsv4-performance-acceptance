@@ -13,17 +13,17 @@ on a single Ascend 910C without modifying the frozen v0.3.0 acceptance scripts.
 
 Options:
   --site FILE                   Path to site.env (required)
-  --baseline-rps CSV            Baseline RPS grid (default: 2,3,3.5,4,4.5,5)
-  --afd-rps CSV                 AFD 12A+4F RPS grid (default: 2,3,4,5,5.5,6,6.5,7)
-  --concurrencies CSV           Closed-loop concurrency grid (default: 16,32; empty to skip)
+  --baseline-rps CSV            Baseline RPS grid (default: 4,5,6,7)
+  --afd-rps CSV                 AFD 12A+4F RPS grid (default: 4,5,6,7)
+  --concurrencies CSV           Optional closed-loop concurrency grid (default: empty/disabled)
   --arrival fixed|poisson       Open-loop arrival process (default: fixed)
   --routing POLICY              Dual-EP8 routing: least-inflight-tokens|least-inflight-reqs|round-robin
                                 (default: least-inflight-tokens)
   --duration SEC                Target duration per RPS point in seconds (default: 240)
   --concurrency-duration SEC    Target duration per concurrency point in seconds (default: 180)
   --min-requests N              Minimum requests per sweep point (default: 300)
-  --stop-ttft-ms MS             Stop higher RPS points for an arm once steady mean TTFT exceeds MS
-                                or point is unstable (default: 8000; 0 disables early stop)
+  --stop-ttft-ms MS             Optional early-stop threshold in ms for higher RPS points
+                                (default: 0 = disabled so both arms finish the same RPS grid)
   --drain-seconds SEC           Pause between consecutive sweep points (default: 10)
   --arms CSV                    Arms to run: baseline,afd12 (default: baseline,afd12)
   --plot                        Generate Pareto PNG/SVG if matplotlib is installed
@@ -32,15 +32,15 @@ EOF
 }
 
 site_arg=
-baseline_rps="2,3,3.5,4,4.5,5"
-afd_rps="2,3,4,5,5.5,6,6.5,7"
-concurrencies="16,32"
+baseline_rps="4,5,6,7"
+afd_rps="4,5,6,7"
+concurrencies=""
 arrival="fixed"
 routing="least-inflight-tokens"
 duration="240"
 concurrency_duration="180"
 min_requests="300"
-stop_ttft_ms="8000"
+stop_ttft_ms="0"
 drain_seconds="10"
 arms_csv="baseline,afd12"
 plot_flag=()

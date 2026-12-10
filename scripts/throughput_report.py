@@ -184,10 +184,37 @@ def build_report(run_dir, mean_slas, p95_slas):
         if path.is_file():
             env[key] = json.loads(path.read_text(encoding="utf-8"))
 
+    same_rps = []
+    if "baseline" in arms and "afd12" in arms:
+        b_map = {p["target_rps"]: p for p in arms["baseline"]["rps"]}
+        a_map = {p["target_rps"]: p for p in arms["afd12"]["rps"]}
+        for rps in sorted(b_map.keys() & a_map.keys()):
+            bp, ap = b_map[rps], a_map[rps]
+            ttft_red = (
+                (1.0 - ap["mean_ttft_ms"] / bp["mean_ttft_ms"]) * 100.0
+                if bp["mean_ttft_ms"] and ap["mean_ttft_ms"] is not None
+                else None
+            )
+            same_rps.append({
+                "target_rps": rps,
+                "baseline_achieved_rps": bp["achieved_rps"],
+                "afd_achieved_rps": ap["achieved_rps"],
+                "rps_gain_pct": pct_gain(bp["achieved_rps"], ap["achieved_rps"]),
+                "baseline_input_tok_s": bp["achieved_input_tok_s"],
+                "afd_input_tok_s": ap["achieved_input_tok_s"],
+                "input_tok_s_gain_pct": pct_gain(bp["achieved_input_tok_s"], ap["achieved_input_tok_s"]),
+                "baseline_mean_ttft_ms": bp["mean_ttft_ms"],
+                "afd_mean_ttft_ms": ap["mean_ttft_ms"],
+                "ttft_reduction_pct": ttft_red,
+                "baseline_stable": bp["stable"],
+                "afd_stable": ap["stable"],
+            })
+
     return {
         "run_dir": str(run_dir.resolve()),
         "environment": env,
         "arms": arms,
+        "same_rps_comparison": same_rps,
         "sla_goodput": slas,
         "peak_concurrency_throughput": peak_concurrency,
     }
@@ -206,9 +233,27 @@ def render_markdown(report):
         lines.append(f"- **MBT**: `{prep.get('prefill_mbt')}`")
         lines.append("")
 
+    if report.get("same_rps_comparison"):
+        lines.extend([
+            "## 1. Same-RPS Direct Throughput & TTFT Comparison",
+            "",
+            "| Target RPS | Baseline Steady Throughput | AFD 12A+4F Steady Throughput | Throughput Gain | Baseline Mean TTFT | AFD Mean TTFT | TTFT Reduction |",
+            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for row in report["same_rps_comparison"]:
+            tg = f"+{row['input_tok_s_gain_pct']:.1f}%" if row["input_tok_s_gain_pct"] is not None else "N/A"
+            tr = f"-{row['ttft_reduction_pct']:.1f}%" if row["ttft_reduction_pct"] is not None else "N/A"
+            lines.append(
+                f"| {row['target_rps']:.2f} | "
+                f"{row['baseline_achieved_rps']:.2f} RPS ({row['baseline_input_tok_s']:,.0f} tok/s) | "
+                f"{row['afd_achieved_rps']:.2f} RPS ({row['afd_input_tok_s']:,.0f} tok/s) | "
+                f"**{tg}** | {row['baseline_mean_ttft_ms']:.1f} ms | {row['afd_mean_ttft_ms']:.1f} ms | {tr} |"
+            )
+        lines.append("")
+
     if report["sla_goodput"]:
         lines.extend([
-            "## 1. SLA Goodput Comparison (Open-Loop RPS Sweep)",
+            "## 2. SLA Goodput Comparison (Same-TTFT Max Throughput)",
             "",
             "| SLA Threshold | Baseline Max (Discrete) | AFD 12A+4F Max (Discrete) | Discrete Gain | Interpolated Gain |",
             "| --- | ---: | ---: | ---: | ---: |",
@@ -226,7 +271,7 @@ def render_markdown(report):
 
     has_rps = any(report["arms"].get(arm, {}).get("rps") for arm in ("baseline", "afd12"))
     if has_rps:
-        lines.extend(["## 2. Open-Loop Sweep Points", ""])
+        lines.extend(["## 3. Per-Arm Open-Loop Sweep Details", ""])
     for arm in ("baseline", "afd12"):
         pts = report["arms"].get(arm, {}).get("rps", [])
         if not pts:
@@ -253,7 +298,7 @@ def render_markdown(report):
     has_conc = any(report["arms"].get(arm, {}).get("concurrency") for arm in ("baseline", "afd12"))
     if has_conc:
         lines.extend([
-            "## 3. Closed-Loop Saturation Throughput (Concurrency Sweep)",
+            "## 4. Closed-Loop Saturation Throughput (Concurrency Sweep)",
             "",
             "| Arm | Concurrency | Steady RPS | Steady Input tok/s | tok/s per Card (8) | Mean TTFT (ms) | P95 TTFT (ms) |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",

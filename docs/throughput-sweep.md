@@ -14,34 +14,29 @@
    - **双 EP8 动态负载均衡**：原 `replay.py` 对双 EP8（7100/7101）做静态会话取模分发，在 4 RPS 下会导致 `p1` 比 `p0` 多分 ~7.9% token、延迟高 24%，高 RPS 下会过早拖垮单边实例。新客户端默认采用 **`least-inflight-tokens`** 动态路由，确保双 EP8 的吞吐上限测试公平无偏。
    - **稳态窗口与饱和判定**：剔除每个点前 15% 爬坡期和后 15% 收尾期，在中间 70% 稳态窗口计算 `achieved_rps`、`achieved_input_tok_s`、均值/P50/P95 TTFT 以及在途队列增长 `inflight_growth`，并自动标记该点是否真正稳态（`stable`）。
 
-## 2. 实验组成
+## 2. 默认实验设置（保持固定 RPS 发压口径）
 
-| 实验模块 | 发压模式 | 默认档位 | 回答的问题 |
-| --- | --- | --- | --- |
-| **A. 主曲线（SLA Goodput）** | Open-Loop RPS Sweep（固定节拍或泊松到达） | 双 EP8：`2, 3, 3.5, 4, 4.5, 5`<br>AFD：`2, 3, 4, 5, 5.5, 6, 6.5, 7` | 在相同平均 TTFT（≤ 1.5s / 2.0s / 3.0s）或 P95（≤ 5.0s）门限下，AFD 能多承载多少 RPS / input tok/s？ |
-| **B. 饱和极限（Peak Throughput）** | Closed-Loop Concurrency Sweep | `C = 16, 32` | 不限发压速率持续打满队列时，AFD 相对双 EP8 的极限 Prefill 输入吞吐（tok/s 及单卡 tok/s）提升多少？ |
+与此前 `v0.3.0` 和 `results/1128` 保持完全一致的 **固定 RPS 开环发压（`--arrival fixed`）**，默认关闭闭环并发测试，两组跑完全相同的 RPS 网格：
 
-> **早停保护**：为节省机时，`sweep.sh` 默认设置 `--stop-ttft-ms 8000`——某一组在某个 RPS 点出现不稳定（`stable=false`）或稳态平均 TTFT 超过 8 秒后，自动停止该组更高的 RPS 档位。
+| 对比维度 | 默认设置 | 回答的问题 |
+| --- | --- | --- |
+| **1. 同 RPS 直接吞吐对比** | 双 EP8 与 AFD 均扫 `4, 5, 6, 7 RPS`（每点 240s，不早停） | 在相同高发压（如 5 / 6 / 7 RPS，超过双 EP8 上限）下，双 EP8 顶在 ~4.2 RPS 上不去，AFD 实测能跑出多高 `Steady RPS` 与 `input tok/s`？ |
+| **2. 同 TTFT SLA Goodput 对比** | 自动汇总全部已测 RPS 点 | 在相同平均 TTFT（≤ 1.5s / 2.0s / 3.0s）或 P95（≤ 5.0s）门限下，AFD 能多承载多少吞吐？ |
 
 ## 3. 上机执行
 
 在已准备好 `site.env` 的验收容器根目录执行：
 
 ```bash
-# 1. 标准运行（固定节拍 RPS Sweep + 并发 16/32 饱和测，带绘图尝试）
+# 1. 标准运行：两组同扫固定 4, 5, 6, 7 RPS（每点 240 秒），输出同 RPS 吞吐对比表与 Pareto 图
 ./sweep.sh --site site.env --plot
 
-# 2. 如果想模拟更接近线上的突发到达，可切换泊松到达（固定种子可复现）
-./sweep.sh --site site.env --arrival poisson --plot
-
-# 3. 仅跑 Open-Loop RPS 扫频（跳过闭环并发）
-./sweep.sh --site site.env --concurrencies "" --plot
-
-# 4. 自定义 RPS 网格与单点时长（例如每点 180 秒快速摸底）
+# 2. 若想补齐低负载点画出完整曲线（与 1128 的 2/3/4 RPS 衔接）
 ./sweep.sh --site site.env \
-  --baseline-rps 2,3,4,4.5,5 \
-  --afd-rps 2,3,4,5,6,7 \
-  --duration 180 --plot
+  --baseline-rps 2,3,4,5,6,7 --afd-rps 2,3,4,5,6,7 --plot
+
+# 3. 若想模拟泊松突发到达（固定种子可复现）
+./sweep.sh --site site.env --arrival poisson --plot
 ```
 
 ## 4. 查看报告与离线出图
