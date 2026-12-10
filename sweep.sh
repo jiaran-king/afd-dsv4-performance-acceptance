@@ -49,8 +49,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --site) site_arg=${2:?}; shift 2 ;;
-        --baseline-rps) baseline_rps=${2:?}; shift 2 ;;
-        --afd-rps) afd_rps=${2:?}; shift 2 ;;
+        --baseline-rps) baseline_rps=${2-}; shift 2 ;;
+        --afd-rps) afd_rps=${2-}; shift 2 ;;
         --concurrencies) concurrencies=${2-}; shift 2 ;;
         --arrival) arrival=${2:?}; shift 2 ;;
         --routing) routing=${2:?}; shift 2 ;;
@@ -255,33 +255,35 @@ for arm in "${arms[@]}"; do
     fi
 
     # 1. Open-loop RPS Sweep
-    IFS=, read -r -a rps_list <<< "$rps_csv"
-    for rps in "${rps_list[@]}"; do
-        rps=$(printf '%s' "$rps" | tr -d '[:space:]')
-        [[ -n "$rps" ]] || continue
-        tag="rps-$(printf '%s' "$rps" | tr '.' '_')"
-        point_out="$points_dir/$tag"
-        mkdir -p "$point_out"
-        printf '\n=== [%s] Open-loop RPS=%s (%s, routing=%s) ===\n' "$arm" "$rps" "$arrival" "$routing"
-        collect_metrics pre "$point_out" "${ports_list[@]}"
-        status=0
-        python3 -B "$root/scripts/throughput_client.py" \
-            --mode rps --rps "$rps" --arrival "$arrival" --routing "$routing" \
-            --duration "$duration" --min-requests "$min_requests" \
-            "${endpoints[@]}" --workload "$dataset" --out "$point_out/client" || status=$?
-        collect_metrics post "$point_out" "${ports_list[@]}"
-        printf '%s\n' "$status" > "$point_out/exit-code"
-        if (( status != 0 )); then
-            printf '[%s] Point %s exited with status %s; stopping higher RPS points.\n' "$arm" "$tag" "$status" >&2
-            break
-        fi
-        if should_stop_rps "$point_out/client/summary.json"; then
-            printf '[%s] Point %s crossed saturation/TTFT stop threshold (%s ms); stopping higher RPS points.\n' \
-                "$arm" "$tag" "$stop_ttft_ms"
-            break
-        fi
-        sleep "$drain_seconds"
-    done
+    if [[ -n "$rps_csv" ]]; then
+        IFS=, read -r -a rps_list <<< "$rps_csv"
+        for rps in "${rps_list[@]}"; do
+            rps=$(printf '%s' "$rps" | tr -d '[:space:]')
+            [[ -n "$rps" ]] || continue
+            tag="rps-$(printf '%s' "$rps" | tr '.' '_')"
+            point_out="$points_dir/$tag"
+            mkdir -p "$point_out"
+            printf '\n=== [%s] Open-loop RPS=%s (%s, routing=%s) ===\n' "$arm" "$rps" "$arrival" "$routing"
+            collect_metrics pre "$point_out" "${ports_list[@]}"
+            status=0
+            python3 -B "$root/scripts/throughput_client.py" \
+                --mode rps --rps "$rps" --arrival "$arrival" --routing "$routing" \
+                --duration "$duration" --min-requests "$min_requests" \
+                "${endpoints[@]}" --workload "$dataset" --out "$point_out/client" || status=$?
+            collect_metrics post "$point_out" "${ports_list[@]}"
+            printf '%s\n' "$status" > "$point_out/exit-code"
+            if (( status != 0 )); then
+                printf '[%s] Point %s exited with status %s; stopping higher RPS points.\n' "$arm" "$tag" "$status" >&2
+                break
+            fi
+            if should_stop_rps "$point_out/client/summary.json"; then
+                printf '[%s] Point %s crossed saturation/TTFT stop threshold (%s ms); stopping higher RPS points.\n' \
+                    "$arm" "$tag" "$stop_ttft_ms"
+                break
+            fi
+            sleep "$drain_seconds"
+        done
+    fi
 
     # 2. Closed-loop Concurrency Saturation Sweep (optional)
     if [[ -n "$concurrencies" ]]; then
