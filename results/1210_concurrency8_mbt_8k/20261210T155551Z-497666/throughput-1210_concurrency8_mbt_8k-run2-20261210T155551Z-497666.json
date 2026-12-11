@@ -1,0 +1,243 @@
+{
+  "baseline": {
+    "run_id": "20261210T155551Z-497666",
+    "completed": 1200,
+    "failed": 0,
+    "peak_inflight": 8,
+    "warmup_completed": 16,
+    "steady_state": {
+      "start_offset_s": 26.266437312122434,
+      "end_offset_s": 311.69478897494264,
+      "duration_s": 285.4283516628202,
+      "sent": 1000,
+      "completed": 1000,
+      "offered_rps": 3.503506201028381,
+      "request_throughput": 3.503506201028381,
+      "completed_input_tokens_per_second": 34906.027876899934,
+      "completed_output_tokens_per_second": 3.503506201028381,
+      "inflight_at_start": 7,
+      "inflight_at_end": 7
+    },
+    "full_request_throughput": 3.478080180971582,
+    "full_input_tokens_per_second": 34875.88092826298
+  },
+  "afd12": {
+    "run_id": "20261210T155551Z-497666",
+    "completed": 1200,
+    "failed": 0,
+    "peak_inflight": 8,
+    "warmup_completed": 16,
+    "steady_state": {
+      "start_offset_s": 21.857851983979344,
+      "end_offset_s": 264.3138512659352,
+      "duration_s": 242.45599928195588,
+      "sent": 1000,
+      "completed": 1000,
+      "offered_rps": 4.124459707994622,
+      "request_throughput": 4.124459707994622,
+      "completed_input_tokens_per_second": 41072.87932446357,
+      "completed_output_tokens_per_second": 4.124459707994622,
+      "inflight_at_start": 7,
+      "inflight_at_end": 7
+    },
+    "full_request_throughput": 4.091565130741453,
+    "full_input_tokens_per_second": 41027.501059538576,
+    "ffn_full_replay": [
+      {
+        "rank": 12,
+        "mode": "full",
+        "capture_count": 1,
+        "submitted_replays_delta": 148866,
+        "pending_replay_bound": 43,
+        "completed_replays_lower_bound": 148823
+      },
+      {
+        "rank": 13,
+        "mode": "full",
+        "capture_count": 1,
+        "submitted_replays_delta": 148866,
+        "pending_replay_bound": 43,
+        "completed_replays_lower_bound": 148823
+      },
+      {
+        "rank": 14,
+        "mode": "full",
+        "capture_count": 1,
+        "submitted_replays_delta": 148866,
+        "pending_replay_bound": 43,
+        "completed_replays_lower_bound": 148823
+      },
+      {
+        "rank": 15,
+        "mode": "full",
+        "capture_count": 1,
+        "submitted_replays_delta": 148866,
+        "pending_replay_bound": 43,
+        "completed_replays_lower_bound": 148823
+      }
+    ]
+  },
+  "afd_gain_pct": {
+    "request_throughput": 17.72377359526218,
+    "completed_input_tokens_per_second": 17.667010034231723
+  },
+  "benchmark": {
+    "base_revision": "4922a133f55e86594f864e5400923c71b0db332e",
+    "entrypoint": "./reproduce.sh --site site.env --concurrency-8",
+    "target_concurrency": 8,
+    "warmup_requests": 16,
+    "warmup_target_rps": 8,
+    "formal_requests": 1200,
+    "output_tokens": 1,
+    "trimmed_arrivals_per_boundary": 100,
+    "formal_workload_sha256": "a2790b443e9a0ba14deedf4b683e64f75450b7db35fa2bc35a11c10b650a111b"
+  },
+  "environment": {
+    "image_tag": "v0.30.0-a3-openeuler-20261111144231_aarch64",
+    "P": {
+      "vllm": "ced6857afa0ea7b2e3f0846a62e1394e90f15607",
+      "vllm_ascend": "8d4409d6256d8a6729140ddcc0d1889e3f96cdd6",
+      "cann": "9.2.1",
+      "driver": "Version=25.5.1.1",
+      "torch_npu": "2.10.0.post4",
+      "software": {
+        "sources": {
+          "vllm": {
+            "path": "/vllm-workspace/vllm",
+            "revision": "ced6857afa0ea7b2e3f0846a62e1394e90f15607",
+            "worktree_sha256": "1e18874afaedac7cb41cdb4592f0cca805beefcdc3c680c14061baad97b6d86a",
+            "runtime_edits": false,
+            "changes": []
+          },
+          "vllm_ascend": {
+            "path": "/vllm-workspace/vllm-ascend",
+            "revision": "8d4409d6256d8a6729140ddcc0d1889e3f96cdd6",
+            "worktree_sha256": "1e18874afaedac7cb41cdb4592f0cca805beefcdc3c680c14061baad97b6d86a",
+            "runtime_edits": false,
+            "changes": []
+          }
+        },
+        "cann": {
+          "path": "/usr/local/Ascend/cann-9.2.1",
+          "version": "9.2.1",
+          "manifests": {
+            "compiler/version.info": "58f3eb0a922b6f29e42ab08a69ca95420bae9865ade58470fea0cee62b15eb88",
+            "set_env.sh": "f466fc67747b725dd4748ebfd551b72a9503c308e7213544c83ee147aa47dc63"
+          }
+        },
+        "packages": {
+          "vllm": {
+            "version": "0.30.0+empty",
+            "path": "/usr/local/python3.12.16/lib/python3.12/site-packages",
+            "record_sha256": "e55fcda3c692d6dc04187afb513ec3c7baa1b2052391935017b68847eb9ba547"
+          },
+          "vllm-ascend": {
+            "version": "0.1.dev1+g8d4409d62",
+            "path": "/opt/benchmark-venv/lib/python3.12/site-packages",
+            "record_sha256": "32dcc99c57ee802781f9e553e5630c2f1a159442b3de7c84297635f3daec4ddc"
+          },
+          "torch": {
+            "version": "2.10.0+cpu",
+            "path": "/usr/local/python3.12.16/lib/python3.12/site-packages",
+            "record_sha256": "c884406f2daec79a0fea98cd78e5d01c90bec407fe4556302f7ae9f6a96c0ff5"
+          },
+          "torch-npu": {
+            "version": "2.10.0.post4",
+            "path": "/opt/benchmark-venv/lib/python3.12/site-packages",
+            "record_sha256": "10ec1b16cc362dff3b3ba770f2e6d6413525792c0b4d61510ae4bb9e01e02260"
+          }
+        },
+        "python": {
+          "version": "3.12.16 (main, Oct 28 2026, 14:06:37) [GCC 12.3.1 (openEuler 12.3.1-110.oe2403sp4)]",
+          "extension_suffix": ".cpython-312-aarch64-linux-gnu.so"
+        },
+        "architecture": "aarch64"
+      },
+      "devices": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15"
+      ],
+      "model_config": {
+        "model_type": "deepseek_v4",
+        "architectures": [
+          "DeepseekV4ForCausalLM"
+        ],
+        "num_hidden_layers": 43,
+        "hidden_size": 4096,
+        "vocab_size": 129280
+      },
+      "model_sha256": {
+        "config.json": "6c6cdc4a47e00e41137081429b95bd5c1cf91ba62e87309d1398431de7f4a8e1",
+        "quant_model_description.json": "a2e85871ba049d8b475bb5de5b75a79b6fedb577eefc2ae86d57879143431b60",
+        "tokenizer.json": "8f9f37ca37fdc4f5fd36d5cf4d3b0e8392edb4e894fd10cc0d70b4957c8633cf"
+      },
+      "model_json_sha256": {
+        "config.json": "24a49aac9e47d3e9f14b0a7db12ed9a8e753a6ce4c3f19e5cfa151fb55065cd7",
+        "quant_model_description.json": "31f03834d27784cb969b629b943015baf7a615ad361607a47780cc86e0952861",
+        "tokenizer.json": "b987b271087f382191dc6000ce3bb5f4dac055e4db542e4a45ba0f71abc6513a"
+      },
+      "checkpoint_path": "/model",
+      "shards": 42
+    },
+    "prepared": {
+      "afd": "98f45bbff76bb5165789313c1076fea5c92d8c44",
+      "afd_source": "https://github.com/vllm-project/afd-plugin.git",
+      "afd_package_version": "0.30.0rc2+g98f45bb",
+      "build_key": "bafb66d5d6a7a1c05776eaaf5e13035b46b78b56a4dad484c1752dd7f7ec36bf",
+      "cws": {
+        "enabled": false
+      },
+      "prefill_mbt": {
+        "baseline": 8192,
+        "afd_attention": 8192,
+        "afd_ffn": 8192
+      }
+    }
+  },
+  "attention_shared_expert_dp": {
+    "observed_ranks": 12,
+    "all_12_ranks_resolved_shared_expert_dp": true,
+    "projection_layouts": [
+      {
+        "down": {
+          "disable_tp": true,
+          "input_size": 2048,
+          "input_size_per_partition": 2048,
+          "tp_size": 1,
+          "weight_shape": [
+            2048,
+            4096
+          ]
+        },
+        "gate_up": {
+          "disable_tp": true,
+          "input_size": 4096,
+          "input_size_per_partition": 4096,
+          "tp_size": 1,
+          "weight_shape": [
+            4096,
+            4096
+          ]
+        },
+        "is_sequence_parallel": true,
+        "weights_replicated": true,
+        "instances": 516
+      }
+    ],
+    "feature_validation_source": "/work/acceptance/.runtime/afd-install/afd_plugin/compat/npu/feature_validation.py"
+  }
+}
