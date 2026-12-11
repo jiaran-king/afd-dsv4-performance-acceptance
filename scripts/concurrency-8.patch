@@ -1,0 +1,405 @@
+diff --git a/cases/910c-dsv4-w4a8-rps4/case.json b/cases/910c-dsv4-w4a8-rps4/case.json
+index cbf2552..d6dc889 100644
+--- a/cases/910c-dsv4-w4a8-rps4/case.json
++++ b/cases/910c-dsv4-w4a8-rps4/case.json
+@@ -1,5 +1,5 @@
+ {
+-  "case": "910c-dsv4-w4a8-rps4",
++  "case": "910c-dsv4-w4a8-rps8-mbt8k",
+   "hardware": {
+     "chip": "Ascend 910C",
+     "prefill_dies": 16,
+@@ -52,7 +52,7 @@
+       }
+     },
+     "prefix_cache": false,
+-    "request_rate": 4,
++    "request_rate": 8,
+     "output_tokens": 1,
+     "required_ttft_reduction": 0.2,
+     "asset_support_files": {
+diff --git a/cases/910c-dsv4-w4a8-rps4/config.env b/cases/910c-dsv4-w4a8-rps4/config.env
+index 150264b..719d3e5 100644
+--- a/cases/910c-dsv4-w4a8-rps4/config.env
++++ b/cases/910c-dsv4-w4a8-rps4/config.env
+@@ -16,7 +16,7 @@ BASELINE_MAX_SEQS=8
+ BASELINE_UTILIZATION=0.9
+ BASELINE_DP=2
+ BASELINE_TP=4
+-AFD_MBT=16384
++AFD_MBT=8192
+ AFD_MAX_SEQS=16
+ AFD_UTILIZATION=0.7
+ AFD12_A_DP=3
+diff --git a/reproduce.sh b/reproduce.sh
+index cc4f3eb..942a73d 100755
+--- a/reproduce.sh
++++ b/reproduce.sh
+@@ -3,13 +3,16 @@ set -euo pipefail
+ 
+ root=$(cd -- "$(dirname -- "$0")" && pwd -P)
+ usage() {
+-    printf '%s\n' 'Usage: ./reproduce.sh --site site.env [--prepare-only|--smoke-only|--gsm8k]'
++    printf '%s\n' 'Usage: ./reproduce.sh --site site.env [--prepare-only|--smoke-only|--gsm8k|--throughput|--concurrency-8|--afd-concurrency-16]'
+ }
+ if [[ ${1:-} == --help ]]; then usage; exit 0; fi
+ if [[ ${1:-} != --site || $# -lt 2 || $# -gt 3 ]]; then usage >&2; exit 2; fi
+ mode=${3:-}
++replay_args=()
+ case "$mode" in
+-    ""|--prepare-only|--smoke-only|--gsm8k) ;;
++    --concurrency-8) replay_args=(--order ready --concurrency 8) ;;
++    --afd-concurrency-16) replay_args=(--order ready --concurrency 16) ;;
++    ""|--prepare-only|--smoke-only|--gsm8k|--throughput) ;;
+     *) usage >&2; exit 2 ;;
+ esac
+ 
+@@ -60,7 +63,8 @@ printf 'Artifacts are in %s\n' "$run"
+ 
+ ports=()
+ if [[ "$mode" != --prepare-only ]]; then
+-    ports=(7100 7101 12321 12421 1239)
++    ports=(7100 7101 12321 1239)
++    if [[ "$mode" != --afd-concurrency-16 ]]; then ports+=(12421); fi
+ fi
+ python3 -B "$root/scripts/preflight.py" "$P_MODEL_DIR" "$P_DEVICES" \
+     "$VLLM_SOURCE" "$ASCEND_SOURCE" "$CANN_ROOT" "$P_NODE_IP" "$run/preflight.json" "${ports[@]}"
+@@ -75,7 +79,12 @@ bash "$root/scripts/prepare-runtime.sh"
+ if [[ "$mode" == --prepare-only ]]; then exit 0; fi
+ 
+ arms=(baseline afd12 afd8)
+-if [[ "$mode" == --gsm8k || "$mode" == --smoke-only ]]; then arms=(baseline afd12); fi
++if [[ "$mode" == --afd-concurrency-16 ]]; then
++    arms=(afd12)
++elif [[ -n "$mode" ]]; then
++    arms=(baseline afd12)
++fi
++run_status=0
+ for arm in "${arms[@]}"; do
+     group=$arm
+     case "$arm" in
+@@ -86,11 +95,19 @@ for arm in "${arms[@]}"; do
+         afd12) bash "$root/scripts/launch.sh" afd afd12-p 12a4f ;;
+         afd8) bash "$root/scripts/launch.sh" afd afd8-p 8a8f ;;
+     esac
+-    bash "$root/scripts/run-group.sh" "$arm" "$mode"
++    status=0
++    bash "$root/scripts/run-group.sh" "$arm" "$mode" "${replay_args[@]}" || status=$?
++    if [[ "$mode" == --throughput || ${#replay_args[@]} -gt 0 ]]; then
++        printf '%s\n' "$status" > "$run/$arm.exit"
++        (( status == 0 )) || run_status=1
++    elif (( status != 0 )); then
++        exit "$status"
++    fi
+     stop_group
+ done
+ 
+ case "$mode" in
++    --throughput|--concurrency-8|--afd-concurrency-16) exit "$run_status" ;;
+     --gsm8k)
+         python3 -B "$root/scripts/gsm8k.py" compare "$run"
+         ;;
+diff --git a/scripts/audit.py b/scripts/audit.py
+index 711f84b..2e76552 100644
+--- a/scripts/audit.py
++++ b/scripts/audit.py
+@@ -13,6 +13,9 @@ from pathlib import Path
+ from graph_replay import verify_full_replay
+ 
+ 
++WINDOW_REQUESTS = 100
++
++
+ def queues(run):
+     peaks = defaultdict(int)
+     pattern = re.compile(r"(\d\d:\d\d:\d\d).*Engine\s+(\d+):.*Waiting:\s*(\d+)\s+req", re.I)
+@@ -60,13 +63,13 @@ def prefill_phases(run):
+     return result
+ 
+ 
+-def arrival_windows(order):
++def arrival_windows(order, period):
+     windows = []
+-    for first in range(0, len(order), 100):
+-        block = order[first:first + 100]
++    for first in range(0, len(order), WINDOW_REQUESTS):
++        block = order[first:first + WINDOW_REQUESTS]
+         start = block[0]["send_monotonic"]
+         after = first + len(block)
+-        end = order[after]["send_monotonic"] if after < len(order) else block[-1]["send_monotonic"] + 0.25
++        end = order[after]["send_monotonic"] if after < len(order) else block[-1]["send_monotonic"] + period
+         completed = [row for row in order if start <= row["completed_monotonic"] < end]
+         windows.append({
+             "first_slot": first,
+@@ -81,6 +84,32 @@ def arrival_windows(order):
+     return windows
+ 
+ 
++def steady_state_stats(order):
++    if len(order) <= 2 * WINDOW_REQUESTS:
++        return None
++    first = order[0]["send_monotonic"]
++    start = order[WINDOW_REQUESTS]["send_monotonic"]
++    end = order[-WINDOW_REQUESTS]["send_monotonic"]
++    duration = end - start
++    if duration <= 0:
++        return None
++    sent = len(order) - 2 * WINDOW_REQUESTS
++    completed = [row for row in order if row["status"] == "ok" and start <= row["completed_monotonic"] < end]
++    return {
++        "start_offset_s": start - first,
++        "end_offset_s": end - first,
++        "duration_s": duration,
++        "sent": sent,
++        "completed": len(completed),
++        "offered_rps": sent / duration,
++        "request_throughput": len(completed) / duration,
++        "completed_input_tokens_per_second": sum(row["server_input_tokens"] for row in completed) / duration,
++        "completed_output_tokens_per_second": sum(row["output_tokens"] for row in completed) / duration,
++        "inflight_at_start": sum(row["send_monotonic"] < start <= row["completed_monotonic"] for row in order),
++        "inflight_at_end": sum(row["send_monotonic"] < end <= row["completed_monotonic"] for row in order),
++    }
++
++
+ def read_rows(path):
+     if path.exists():
+         with path.open(encoding="utf-8") as stream:
+@@ -89,13 +118,14 @@ def read_rows(path):
+         return list(map(json.loads, stream))
+ 
+ 
+-def independently_audit(run, workload, digest):
++def independently_audit(run, workload, digest, request_rate):
++    period = 1 / request_rate
+     client = run / "client"
+     meta = json.loads((client / "summary.json").read_text())
+     rows = read_rows(client / "requests.jsonl")
+     if len(rows) != len(workload) or set(row["id"] for row in rows) != set(workload):
+         raise ValueError(f"Missing or repeated workload requests in {run}")
+-    if meta["workload_sha256"] != digest or meta["request_rate"] != 4:
++    if meta["workload_sha256"] != digest or meta["request_rate"] != request_rate:
+         raise ValueError(f"Replay used a different workload or target rate: {run}")
+     ends = {}
+     order = sorted(rows, key=lambda row: row["send_monotonic"])
+@@ -135,7 +165,7 @@ def independently_audit(run, workload, digest):
+         "completed": len(order),
+         "observed_rps": arrivals,
+         "missed_slots_for_dependency": meta["missed_slots_for_dependency"],
+-        "input_tokens_per_second": sum(row["input_tokens"] for row in order) / (times[-1] - times[0] + 0.25),
++        "input_tokens_per_second": sum(row["input_tokens"] for row in order) / (times[-1] - times[0] + period),
+         "request_throughput": len(order) / (max(row["completed_monotonic"] for row in order) - times[0]),
+         "mean_ttft_ms": statistics.fmean(ttft),
+         "median_ttft_ms": statistics.median(ttft),
+@@ -146,7 +176,8 @@ def independently_audit(run, workload, digest):
+         "p_request_phase_metrics": prefill_phases(run),
+         "p_peak_waiting_by_engine": peaks,
+         "p_waiting_timeseries": waiting,
+-        "arrival_windows": arrival_windows(order),
++        "arrival_windows": arrival_windows(order, period),
++        "steady_state": steady_state_stats(order),
+     }, sent_ids
+ 
+ 
+@@ -159,19 +190,23 @@ def load_workload_index(rows):
+     return keys
+ 
+ 
+-def at_target_rate(run):
++def at_target_rate(run, request_rate):
+     return (
+-        abs(run["observed_rps"] - 4) <= 0.01
++        abs(run["observed_rps"] - request_rate) <= 0.01
+         and run["missed_slots_for_dependency"] == 0
+         and run["scheduling_policy"] == "fixed-slot-order, dependency-checked"
+     )
+ 
+ 
+-def compare(keys, digest, baseline_run, afd_run, min_reduction):
+-    baseline, order = independently_audit(baseline_run, keys, digest)
+-    afd, other_order = independently_audit(afd_run, keys, digest)
++def compare(keys, digest, baseline_run, afd_run, min_reduction, request_rate):
++    baseline, order = independently_audit(baseline_run, keys, digest, request_rate)
++    afd, other_order = independently_audit(afd_run, keys, digest, request_rate)
+     ceiling = baseline["mean_ttft_ms"] * (1 - min_reduction)
+-    replay_valid = at_target_rate(baseline) and at_target_rate(afd) and order == other_order
++    replay_valid = (
++        at_target_rate(baseline, request_rate)
++        and at_target_rate(afd, request_rate)
++        and order == other_order
++    )
+     ttft_passed = afd["mean_ttft_ms"] <= ceiling
+     return {
+         "baseline": baseline,
+@@ -202,7 +237,10 @@ def main():
+     expected = json.loads(args.case.read_text())["load"]
+     if digest != expected["splits"]["formal_candidate"]["sha256"]:
+         raise ValueError("The formal replay workload does not match the frozen case")
+-    result = compare(keys, digest, args.baseline, args.afd, expected["required_ttft_reduction"])
++    result = compare(
++        keys, digest, args.baseline, args.afd,
++        expected["required_ttft_reduction"], expected["request_rate"],
++    )
+     requests = read_rows(args.afd / "client/requests.jsonl")
+     result["ffn_full_replay"] = verify_full_replay(args.ffn_graph, requests)
+     attention = json.loads(args.attention_layout.read_text())
+diff --git a/scripts/replay.py b/scripts/replay.py
+index 75d4a98..3833cb0 100644
+--- a/scripts/replay.py
++++ b/scripts/replay.py
+@@ -12,8 +12,7 @@ from pathlib import Path
+ 
+ import aiohttp
+ 
+-
+-PERIOD = 0.25
++from audit import steady_state_stats
+ 
+ 
+ async def send(client, url, row, body, events):
+@@ -128,6 +127,8 @@ def push_next(session, ready, fixed_order):
+ 
+ 
+ async def replay(args):
++    closed_loop = args.concurrency is not None
++    period = None if closed_loop else 1 / args.request_rate
+     fixed_order = args.order == "fixed"
+     pending, bodies, ready = prepare(args.workload, fixed_order)
+     urls = [endpoint.rstrip("/") + "/v1/completions" for endpoint in args.endpoint]
+@@ -147,7 +148,10 @@ async def replay(args):
+         ) as client:
+             tick = time.monotonic()
+             while ready or active:
+-                if ready or any(pending.values()):
++                if closed_loop:
++                    if active and (not ready or len(active) >= args.concurrency) and events.empty():
++                        events.put_nowait(await events.get())
++                elif ready or any(pending.values()):
+                     await asyncio.sleep(max(0, tick - time.monotonic()))
+                 elif events.empty():
+                     reply = await events.get()
+@@ -165,17 +169,23 @@ async def replay(args):
+                             session.clear()
+                     else:
+                         pending[reply["session"]].clear()
+-                if ready and (not fixed_order or ready[0][1] == len(send_order)):
++                sent_before = len(send_order)
++                available = args.concurrency - len(active) if closed_loop else 1
++                for _ in range(available):
++                    if not ready or (fixed_order and ready[0][1] != len(send_order)):
++                        break
+                     _, _, request_id, row = heapq.heappop(ready)
+                     send_order.append(request_id)
+                     active[request_id] = asyncio.create_task(
+                         send(client, routes[row["session"]], row, bodies[request_id], events)
+                     )
+-                elif ready or any(pending.values()):
++                if closed_loop:
++                    continue
++                if len(send_order) == sent_before and (ready or any(pending.values())):
+                     skipped += 1
+-                tick += PERIOD
++                tick += period
+                 if tick <= time.monotonic():
+-                    tick = time.monotonic() + PERIOD
++                    tick = time.monotonic() + period
+     summarize(args, bodies, results, send_order, skipped)
+ 
+ 
+@@ -185,20 +195,38 @@ def summarize(args, bodies, results, send_order, skipped):
+     ttft = sorted(row["ttft_s"] for row in successful)
+     span = starts[-1] - starts[0] if len(starts) > 1 else 0
+     elapsed = max(row["completed_monotonic"] for row in results) - starts[0]
++    closed_loop = args.concurrency is not None
++    send_window = elapsed if closed_loop else span + 1 / args.request_rate
++    boundaries = sorted(
++        bound for row in results
++        for bound in ((row["send_monotonic"], 1), (row["completed_monotonic"], -1))
++    )
++    inflight = peak_inflight = 0
++    for _, change in boundaries:
++        inflight += change
++        peak_inflight = max(peak_inflight, inflight)
+     summary = {
+         "workload_sha256": hashlib.sha256(args.workload.read_bytes()).hexdigest(),
+         "scheduling_policy": (
+             "fixed-slot-order, dependency-checked" if args.order == "fixed"
+             else "longest-ready-chain-first, frozen-priority-tie-break"
+         ),
+-        "request_rate": 1 / PERIOD,
++        "request_rate": None if closed_loop else args.request_rate,
++        "target_concurrency": args.concurrency,
++        "peak_inflight": peak_inflight,
+         "offered_rps": (len(starts) - 1) / span if span else None,
+-        "offered_input_tokens_per_second": sum(row["input_tokens"] for row in results) / (span + PERIOD),
++        "offered_input_tokens_per_second": sum(row["input_tokens"] for row in results) / send_window,
+         "request_throughput": len(successful) / elapsed,
++        "completed_input_tokens_per_second": sum(row["server_input_tokens"] for row in successful) / elapsed,
++        "completed_output_tokens_per_second": sum(row["output_tokens"] for row in successful) / elapsed,
++        "steady_state": (
++            steady_state_stats(sorted(results, key=lambda row: row["send_monotonic"]))
++            if len(results) == len(bodies) else None
++        ),
+         "duration_s": elapsed,
+         "send_span_s": span,
+         "inflight_at_last_send": sum(row["completed_monotonic"] > starts[-1] for row in results),
+-        "missed_slots_for_dependency": skipped,
++        "missed_slots_for_dependency": None if closed_loop else skipped,
+         "requested": len(bodies),
+         "sent": len(results),
+         "completed": len(successful),
+@@ -225,4 +253,10 @@ if __name__ == "__main__":
+     parser.add_argument("--out", required=True, type=Path)
+     parser.add_argument("--timeout", type=int, default=600)
+     parser.add_argument("--order", choices=("ready", "fixed"), default="ready")
+-    asyncio.run(replay(parser.parse_args()))
++    parser.add_argument("--concurrency", type=int, help="Global limit on in-flight requests across all endpoints")
++    case = Path(__file__).resolve().parents[1] / "cases/910c-dsv4-w4a8-rps4/case.json"
++    parser.set_defaults(request_rate=json.loads(case.read_text())["load"]["request_rate"])
++    args = parser.parse_args()
++    if args.concurrency is not None and (args.concurrency <= 0 or args.order != "ready"):
++        parser.error("--concurrency must be positive and requires --order ready")
++    asyncio.run(replay(args))
+diff --git a/scripts/run-group.sh b/scripts/run-group.sh
+index 749f242..5a208ab 100755
+--- a/scripts/run-group.sh
++++ b/scripts/run-group.sh
+@@ -5,6 +5,8 @@ source "$(dirname -- "$0")/environment.sh"
+ run=${CASE_RUN_DIR:?Set CASE_RUN_DIR}
+ group=${1:?Specify baseline, afd12 or afd8}
+ mode=${2:-}
++replay_args=(--order fixed)
++if [[ $# -gt 2 ]]; then replay_args=("${@:3}"); fi
+ p_run="$run/$group-p"
+ workload="$runtime/workload"
+ smoke_data="$workload/formal-candidate/requests.jsonl"
+@@ -76,7 +78,7 @@ python3 -B "$root/scripts/replay.py" "${endpoints[@]}" \
+ if [[ "$group" == afd12 ]]; then
+     python3 -B "$root/scripts/graph_replay.py" "$graph" before
+ fi
+-bash "$root/scripts/run-replay.sh" "$group" "$p_run" "$smoke_data" "$run/$group-formal"
++bash "$root/scripts/run-replay.sh" "$group" "$p_run" "$smoke_data" "$run/$group-formal" "${replay_args[@]}"
+ if [[ "$group" == afd12 ]]; then
+     python3 -B "$root/scripts/graph_replay.py" "$graph" after
+ fi
+diff --git a/scripts/run-replay.sh b/scripts/run-replay.sh
+index e5d1e45..7b65f68 100755
+--- a/scripts/run-replay.sh
++++ b/scripts/run-replay.sh
+@@ -6,6 +6,8 @@ group=${1:?Specify baseline or afd12}
+ p_run=${2:?Specify the running group directory}
+ workload=${3:?Specify frozen requests.jsonl}
+ out=${4:?Specify the output directory}
++replay_args=(--order fixed)
++if [[ $# -gt 4 ]]; then replay_args=("${@:5}"); fi
+ 
+ case "$group" in
+     baseline) logs=(p0 p1); ports=(7100 7101) ;;
+@@ -37,7 +39,7 @@ done
+ 
+ status=0
+ python3 -B "$root/scripts/replay.py" "${endpoints[@]}" \
+-    --workload "$workload" --out "$out/client" --order fixed || status=$?
++    --workload "$workload" --out "$out/client" "${replay_args[@]}" || status=$?
+ prefill_metrics post
+ for i in "${!logs[@]}"; do
+     if [[ -n "${offsets[i]}" ]]; then
